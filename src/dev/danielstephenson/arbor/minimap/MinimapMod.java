@@ -15,13 +15,14 @@ import java.util.Optional;
  * {@code HudCanvas.image}. North up, a player arrow showing the facing, N/E/S/W markers, a coordinate readout and a
  * zoom key (default M, rebindable in Controls). The server's {@code minimap} policy is obeyed: when it is off the map
  * is not drawn and the player is told once why. Config ({@code config/arbor-minimap.properties}): {@code corner}
- * (top-right, top-left, bottom-right, bottom-left), {@code size} (map pixels, 48 to 128), {@code zoom-key}.
+ * (top-right, top-left, bottom-right, bottom-left), {@code size} (the map's width in GUI pixels, 48 to 128; changes from the Mods screen apply at once), {@code zoom-key}.
  * All drawing maths is in the pure classes of this package; this class only reads the game and draws.
  */
 public final class MinimapMod implements ArborMod {
     private static final int SLOT_MAP = 0;
     private static final int SLOT_ARROW = 1;
-    private static final int PIXEL_SCALE = 2;
+    /** GUI pixels per map pixel: 1, so {@code size} is the map's width on screen (2 made the default disc 160 px). */
+    private static final int PIXEL_SCALE = 1;
     private static final int MARGIN = 6;
     private static final int LABEL = 10; // room around the disc for N/E/S/W
 
@@ -47,12 +48,13 @@ public final class MinimapMod implements ArborMod {
 
     @Override public String version() { return "0.1.0"; }
 
+    private ModLogger log;
+
     @Override
     public void onLoad(ModContext context) {
-        ModLogger log = context.logger();
-        size = Palette.clamp(context.config().getInt("size", 80), 48, 128) & ~1;
-        corner = parseCorner(context.config().get("corner", "top-right"), log);
-        pixels = new int[size * size];
+        log = context.logger();
+        ModLogger log = this.log;
+        applyLayout(context.config());
         context.clientEvents().onClientTick(c -> client = c);
         context.clientEvents().registerKey("zoom", "Minimap zoom", context.config().get("zoom-key", "M"), "Minimap", c -> {
             zoom = zoom.next();
@@ -62,6 +64,24 @@ public final class MinimapMod implements ArborMod {
         });
         context.clientEvents().onHudText(hud -> draw(hud, log, context));
         log.info("minimap: loaded (" + size + " px map, corner " + corner + ")");
+    }
+
+    /** Settings saved from the Mods screen (Configure Minimap) take effect at once, no restart. */
+    @Override
+    public void onConfigChanged(dev.danielstephenson.arbor.api.ModConfig config) {
+        applyLayout(config);
+        log.info("minimap: settings applied (" + size + " px map, corner " + corner + ")");
+    }
+
+    /** Reads size and corner; a new size gets a new pixel buffer and a redraw on the next frame (client thread). */
+    private void applyLayout(dev.danielstephenson.arbor.api.ModConfig config) {
+        int newSize = Palette.clamp(config.getInt("size", 80), 48, 128) & ~1;
+        corner = parseCorner(config.get("corner", "top-right"), log);
+        if (pixels == null || newSize != size) {
+            pixels = new int[newSize * newSize];
+            size = newSize;
+            lastZoom = null; // forces a redraw at the new size
+        }
     }
 
     private static Anchor parseCorner(String s, ModLogger log) {
