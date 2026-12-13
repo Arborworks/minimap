@@ -15,7 +15,7 @@ import java.util.Optional;
  * {@code HudCanvas.image}. North up, a player arrow showing the facing, N/E/S/W markers, a coordinate readout and a
  * zoom key (default M, rebindable in Controls). The server's {@code minimap} policy is obeyed: when it is off the map
  * is not drawn and the player is told once why. Config ({@code config/arbor-minimap.properties}): {@code corner}
- * (top-right, top-left, bottom-right, bottom-left), {@code size} (the map's width in GUI pixels, 48 to 128; changes from the Mods screen apply at once), {@code zoom-key}.
+ * (top-left, the default, which vanilla leaves free; top-right, where the status-effect icons and the scoreboard sidebar are; bottom-right, bottom-left), {@code size} (the map's width in GUI pixels, 48 to 128; changes from the Mods screen apply at once), {@code zoom-key}.
  * All drawing maths is in the pure classes of this package; this class only reads the game and draws.
  */
 public final class MinimapMod implements ArborMod {
@@ -27,7 +27,7 @@ public final class MinimapMod implements ArborMod {
     private static final int LABEL = 10; // room around the disc for N/E/S/W
 
     private int size = 80;
-    private Anchor corner = Anchor.TOP_RIGHT;
+    private Anchor corner = Anchor.TOP_LEFT;
     private Zoom zoom = Zoom.initial();
     private int[] pixels;
     private int[] arrow = ArrowSprite.render(0);
@@ -76,7 +76,7 @@ public final class MinimapMod implements ArborMod {
     /** Reads size and corner; a new size gets a new pixel buffer and a redraw on the next frame (client thread). */
     private void applyLayout(dev.danielstephenson.arbor.api.ModConfig config) {
         int newSize = Palette.clamp(config.getInt("size", 80), 48, 128) & ~1;
-        corner = parseCorner(config.get("corner", "top-right"), log);
+        corner = parseCorner(config.get("corner", "top-left"), log);
         if (pixels == null || newSize != size) {
             pixels = new int[newSize * newSize];
             size = newSize;
@@ -93,8 +93,8 @@ public final class MinimapMod implements ArborMod {
         } catch (IllegalArgumentException e) {
             // fall through to the warning
         }
-        log.warn("minimap: unknown corner '" + s + "', using top-right");
-        return Anchor.TOP_RIGHT;
+        log.warn("minimap: unknown corner '" + s + "', using top-left");
+        return Anchor.TOP_LEFT;
     }
 
     private void draw(HudCanvas hud, ModLogger log, ModContext context) {
