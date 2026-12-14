@@ -9,6 +9,36 @@ A client-side minimap mod for [Arbor](https://github.com/Arborworks/arbor). It d
 - **M** cycles the zoom: 1:1, 1:2, 1:4. (The key can be rebound in the game's controls.)
 - A server can turn the map off with the server policy `minimap` set to `surface` (the default, map shown) or `off`. When it is off, the mod tells you why instead of drawing.
 
+## In the game
+
+The map in the top-left corner, at the default size (80 px). The compass letters sit on the rim, the arrow shows the way the player faces, and the panel underneath shows the coordinates, the compass direction the player faces (here NW) and the zoom (1:1):
+
+![The default minimap in the top-left corner: a round terrain map with N, E, S, W on the rim and the coordinate panel X 208, Y 64, Z 528 below it](docs/media/minimap-corner-80.png)
+
+A close-up of the same map and its coordinate panel:
+
+![Close-up of the round map: height-shaded terrain, a blue water edge, trees, the white arrow and the coordinate panel](docs/media/minimap-closeup.png)
+
+With `size=128` in `config/arbor-minimap.properties` (or in the Configure Minimap screen below) the same view fills a bigger disc:
+
+![The minimap at size 128 in the top-left corner, showing more of the surrounding terrain](docs/media/minimap-corner-128.png)
+
+Pressing **M** once switches from 1:1 to 1:2: the map shows a larger stretch of land in the same disc, but only as far as the game has loaded chunks around the player:
+
+![The minimap at zoom 1:2, with 1:2 in the coordinate panel](docs/media/minimap-zoom-1-2.png)
+
+### Mods screen and settings
+
+The **Mods** button on the pause menu (and the title screen) lists the minimap as a client mod:
+
+![The Arbor mods screen listing Minimap v0.1.0 as a client mod, with the buttons Configure Minimap, Open mods folder and Done](docs/media/minimap-mods-screen.png)
+
+**Configure Minimap** edits the three settings (corner, size and zoom-key). Save writes `config/arbor-minimap.properties`, and a new size or corner applies at once, with no restart:
+
+![The Minimap config screen with the fields corner (top-left), size (80) and zoom-key (M), and the buttons Save and Back](docs/media/minimap-config-screen.png)
+
+The screenshots come from the real 26.3 client with Arbor running headless (Xvfb, software OpenGL), on a generated world (seed 7).
+
 ## Install
 
 Requires Arbor 0.7.0 or later. Drop `arbor-minimap.jar` in the Arbor mods folder and start the game.
