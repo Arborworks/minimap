@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A `check` workflow is run by localci (`./gradlew check` against Arbor main's API jar).
+
 ## 0.1.0 (2026-12-13)
 
 - First release. Requires Arbor 0.7.0 (client mod).
