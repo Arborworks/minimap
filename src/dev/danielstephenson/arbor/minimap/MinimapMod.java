@@ -41,6 +41,8 @@ public final class MinimapMod implements ArborMod {
     private Optional<String> lastPolicy = Optional.of("?");
     private boolean noWorldApi;
     private boolean loggedDrawn;
+    /** A problem with the saved settings, shown to the player once on the action bar (the log alone is never seen). */
+    private String settingsNote;
 
     @Override public String id() { return "arbor-minimap"; }
 
@@ -59,8 +61,7 @@ public final class MinimapMod implements ArborMod {
         context.clientEvents().registerKey("zoom", "Minimap zoom", context.config().get("zoom-key", "M"), "Minimap", c -> {
             zoom = zoom.next();
             log.info("minimap: zoom " + zoom.label());
-            c.showActionBar("minimap zoom " + zoom.label() + " (1 pixel = " + zoom.blocksPerPixel() + " block"
-                    + (zoom.blocksPerPixel() == 1 ? "" : "s") + ")");
+            c.showActionBar("minimap zoom " + zoom.label() + ": the map shows " + size * zoom.blocksPerPixel() + " blocks across");
         });
         context.clientEvents().onHudText(hud -> draw(hud, log, context));
         log.info("minimap: loaded (" + size + " px map, corner " + corner + ")");
@@ -75,8 +76,13 @@ public final class MinimapMod implements ArborMod {
 
     /** Reads size and corner; a new size gets a new pixel buffer and a redraw on the next frame (client thread). */
     private void applyLayout(dev.danielstephenson.arbor.api.ModConfig config) {
-        int newSize = Palette.clamp(config.getInt("size", 80), 48, 128) & ~1;
+        int asked = config.getInt("size", 80);
+        int newSize = Palette.clamp(asked, 48, 128) & ~1;
         corner = parseCorner(config.get("corner", "top-left"), log);
+        String badCorner = corner == Anchor.TOP_LEFT && !config.get("corner", "top-left").trim().replace('_', '-').equalsIgnoreCase("top-left")
+                ? "corner \"" + config.get("corner", "") + "\" is not one of top-left, top-right, bottom-left, bottom-right; using top-left" : null;
+        String badSize = asked != newSize && (asked < 48 || asked > 128) ? "size " + asked + " is outside 48 to 128; using " + newSize : null;
+        settingsNote = badCorner != null ? "minimap: " + badCorner : badSize != null ? "minimap: " + badSize : null;
         if (pixels == null || newSize != size) {
             pixels = new int[newSize * newSize];
             size = newSize;
@@ -101,6 +107,10 @@ public final class MinimapMod implements ArborMod {
         Client c = client;
         if (c == null || noWorldApi) {
             return;
+        }
+        if (settingsNote != null) {
+            c.showActionBar(settingsNote);
+            settingsNote = null;
         }
         Optional<String> policy = c.serverPolicy(MinimapPolicy.KEY);
         if (!policy.equals(lastPolicy)) {
@@ -157,13 +167,17 @@ public final class MinimapMod implements ArborMod {
         hud.image(SLOT_MAP, pixels, size, size, mx, my, PIXEL_SCALE);
         hud.image(SLOT_ARROW, arrow, ArrowSprite.SIZE, ArrowSprite.SIZE, mx + mapPx / 2 - ArrowSprite.SIZE / 2,
                 my + mapPx / 2 - ArrowSprite.SIZE / 2, 1);
+        if (loaded == 0) {
+            String wait = "loading...";
+            hud.text(wait, mx + (mapPx - hud.textWidth(wait)) / 2, my + mapPx / 2 + ArrowSprite.SIZE / 2 + 2, 0xFFB8C4D0);
+        }
         letter(hud, "N", mx + mapPx / 2, top + 1, 0xFFFF5555);
         letter(hud, "S", mx + mapPx / 2, my + mapPx + 1, 0xFFB8C4D0);
         letter(hud, "W", left + 2, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFB8C4D0);
         letter(hud, "E", mx + mapPx + 3, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFB8C4D0);
         int ty = my + mapPx + LABEL + 2;
         String coords = Compass.coords(w.x(), w.y(), w.z());
-        String facing = Compass.facing(w.yaw()) + "   " + zoom.label();
+        String facing = Compass.facing(w.yaw()) + "   zoom " + zoom.label();
         int pw = Math.max(hud.textWidth(coords), hud.textWidth(facing)) + 8;
         int panelX = left + (total - pw) / 2;
         hud.fill(panelX, ty - 2, pw, 2 * hud.lineHeight() + 4, 0x90000000);
