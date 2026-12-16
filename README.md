@@ -7,7 +7,7 @@ A client-side minimap mod for [Arbor](https://github.com/Arborworks/arbor). It d
 ## Use
 
 - **M** cycles the zoom: 1:1, 1:2, 1:4. (The key can be rebound in the game's controls.)
-- A server can turn the map off with the server policy `minimap` set to `surface` (the default, map shown) or `off`. When it is off, the mod tells you why instead of drawing.
+- A server can turn the map off with the server policy `minimap` set to `surface` (the default, map shown) or `off`. When it is off, the mod tells you why instead of drawing. The map waits up to two seconds after joining for the server's answer, so a server that turns it off is obeyed before anything is drawn. There is no setting that overrides the server. The Nether (a bedrock roof) is not mapped. The map shrinks on a small window or large GUI scale to fit, and the bottom-left corner and top-right corner leave room for the chat and the effect icons.
 
 ## In the game
 
@@ -41,7 +41,7 @@ The screenshots come from the real 26.3 client with Arbor running headless (Xvfb
 
 ## Install
 
-Requires Arbor 0.7.0 or later. Drop `arbor-minimap.jar` in the Arbor mods folder and start the game.
+Requires Arbor 0.7.0 or later (checked against 0.8.0). Drop `arbor-minimap.jar` in the Arbor mods folder and start the game.
 
 ## Build
 
@@ -53,7 +53,7 @@ git clone https://github.com/Arborworks/arbor ../arbor     # or any checkout wit
 ./gradlew check                                             # builds build/libs/arbor-minimap.jar and runs the checks
 ```
 
-The API is found by, in order: `-ParborApi=<path to the jar>`, `-ParborDir=<Arbor checkout>` (uses its `api/build/libs`), or a sibling checkout at `../arbor`. `./gradlew check` runs `MinimapTest` (53 pure-logic checks on shading, water, the arrow, zoom, policy and compass; no game needed).
+The API is found by, in order: `-ParborApi=<path to the jar>`, `-ParborDir=<Arbor checkout>` (uses its `api/build/libs`), or a sibling checkout at `../arbor`. `./gradlew check` runs `MinimapTest` (pure-logic checks on shading, water, the arrow, zoom, policy and compass; no game needed).
 
 ## License
 

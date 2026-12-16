@@ -24,18 +24,23 @@ public final class MinimapMod implements ArborMod {
     /** GUI pixels per map pixel: 1, so {@code size} is the map's width on screen (2 made the default disc 160 px). */
     private static final int PIXEL_SCALE = 1;
     private static final int MARGIN = 6;
-    private static final int LABEL = 10; // room around the disc for N/E/S/W
+    private static final int LABEL = Layout.LABEL; // room around the disc for N/E/S/W
+    /** A dark backing behind every text on the map: about 80% black keeps the light text above 4.5:1 on any terrain. */
+    static final int BACKING = 0xD0000000;
 
+    /** The wanted size from the settings; the drawn size is {@link Layout#fit} of it and can be smaller. */
     private int size = 80;
     private Anchor corner = Anchor.TOP_LEFT;
     private Zoom zoom = Zoom.initial();
     private int[] pixels;
+    private int drawnSize = -1;
     private int[] arrow = ArrowSprite.render(0);
     private float arrowYaw = Float.NaN;
-    private int lastX = Integer.MIN_VALUE;
-    private int lastZ = Integer.MIN_VALUE;
-    private Zoom lastZoom;
-    private int frames;
+    private final RedrawGate redraw = new RedrawGate();
+    private final PolicyGate gate = new PolicyGate();
+    private PolicyGate.State state = PolicyGate.State.WAITING;
+    private String lastDimension = "";
+    private boolean netherNoted;
     private int loaded;
     private Client client;
     private Optional<String> lastPolicy = Optional.of("?");
@@ -58,7 +63,19 @@ public final class MinimapMod implements ArborMod {
         ModLogger log = this.log;
         applyLayout(context.config());
         context.clientEvents().onClientTick(c -> client = c);
+        // A new session (join, server switch, session restart) starts held back until the policy is known.
+        context.clientEvents().onJoinWorld(c -> newSession());
+        context.clientEvents().onLeaveWorld(c -> {
+            newSession();
+            client = null;
+        });
         context.clientEvents().registerKey("zoom", "Minimap zoom", context.config().get("zoom-key", "M"), "Minimap", c -> {
+            if (state != PolicyGate.State.SHOWN) {
+                if (state == PolicyGate.State.OFF) {
+                    c.showActionBar(MinimapPolicy.note(lastPolicy));
+                }
+                return; // the zoom key does nothing, and tells nothing, while the map is off
+            }
             zoom = zoom.next();
             log.info("minimap: zoom " + zoom.label());
             c.showActionBar("minimap zoom " + zoom.label() + ": the map shows " + size * zoom.blocksPerPixel() + " blocks across");
@@ -83,11 +100,20 @@ public final class MinimapMod implements ArborMod {
                 ? "corner \"" + config.get("corner", "") + "\" is not one of top-left, top-right, bottom-left, bottom-right; using top-left" : null;
         String badSize = asked != newSize && (asked < 48 || asked > 128) ? "size " + asked + " is outside 48 to 128; using " + newSize : null;
         settingsNote = badCorner != null ? "minimap: " + badCorner : badSize != null ? "minimap: " + badSize : null;
-        if (pixels == null || newSize != size) {
-            pixels = new int[newSize * newSize];
-            size = newSize;
-            lastZoom = null; // forces a redraw at the new size
-        }
+        size = newSize;
+        redraw.invalidate();
+    }
+
+    /** Forgets everything about the last session: policy, drawn pixels, dimension. Client thread. */
+    private void newSession() {
+        gate.reset();
+        state = PolicyGate.State.WAITING;
+        lastPolicy = Optional.of("?");
+        lastDimension = "";
+        netherNoted = false;
+        drawnSize = -1;
+        pixels = null;
+        redraw.invalidate();
     }
 
     private static Anchor parseCorner(String s, ModLogger log) {
@@ -112,16 +138,32 @@ public final class MinimapMod implements ArborMod {
             c.showActionBar(settingsNote);
             settingsNote = null;
         }
-        Optional<String> policy = c.serverPolicy(MinimapPolicy.KEY);
-        if (!policy.equals(lastPolicy)) {
+        // Fail closed: if the policy cannot be read the server's wish is unknown, so the map is not drawn.
+        Optional<String> policy;
+        try {
+            policy = c.serverPolicy(MinimapPolicy.KEY);
+        } catch (UnsupportedOperationException e) {
+            noWorldApi = true;
+            log.warn("minimap: this Arbor cannot report server policies; the map stays off");
+            return;
+        }
+        PolicyGate.State next = gate.decide(policy, c.tickCount());
+        if (policy.isPresent() && !policy.equals(lastPolicy) || next != state && next == PolicyGate.State.OFF) {
             lastPolicy = policy;
-            boolean ok = MinimapPolicy.allowed(policy);
-            log.info("minimap: server policy is " + policy.orElse("(none)") + (ok ? ", map shown" : ", map hidden"));
-            if (!ok) {
+            log.info("minimap: server policy is " + policy.orElse("(none)") + (next == PolicyGate.State.OFF ? ", map hidden" : ", map shown"));
+            if (next == PolicyGate.State.OFF) {
                 c.showActionBar(MinimapPolicy.note(policy));
             }
         }
-        if (!MinimapPolicy.allowed(policy)) {
+        if (next != state) {
+            state = next;
+            if (next != PolicyGate.State.SHOWN) {
+                pixels = null; // nothing of the map is kept while it is hidden
+                drawnSize = -1;
+                redraw.invalidate();
+            }
+        }
+        if (state != PolicyGate.State.SHOWN) {
             return;
         }
         Optional<ClientWorld> opt;
@@ -136,21 +178,38 @@ public final class MinimapMod implements ArborMod {
             return;
         }
         ClientWorld w = opt.get();
+        String dimension = w.dimension();
+        if (!dimension.equals(lastDimension)) {
+            lastDimension = dimension;
+            redraw.invalidate();
+            pixels = null; // nothing of the old dimension is kept
+            drawnSize = -1;
+            netherNoted = false;
+        }
+        if (!Dimensions.hasSurface(dimension)) {
+            if (!netherNoted) {
+                netherNoted = true;
+                c.showActionBar("minimap: this dimension has no surface to map");
+            }
+            return;
+        }
+        int mapSize = Layout.fit(corner, hud.width(), hud.height(), size, MARGIN, hud.lineHeight());
+        if (pixels == null || mapSize != drawnSize) {
+            pixels = new int[mapSize * mapSize];
+            drawnSize = mapSize;
+        }
         int px = (int) Math.floor(w.x());
         int pz = (int) Math.floor(w.z());
-        if (px != lastX || pz != lastZ || !zoom.equals(lastZoom) || frames++ % 20 == 0) {
-            lastX = px;
-            lastZ = pz;
-            lastZoom = zoom;
+        if (redraw.shouldRedraw(System.nanoTime() / 1_000_000L, px, pz, zoom.blocksPerPixel(), mapSize, dimension)) {
             loaded = MapRenderer.render(new Terrain() {
                 @Override public int color(int x, int z) { return w.topColor(x, z); }
 
                 @Override public int height(int x, int z) { return w.topHeight(x, z); }
-            }, px, pz, (int) Math.floor(w.y()), size, zoom.blocksPerPixel(), pixels);
+            }, px, pz, (int) Math.floor(w.y()), mapSize, zoom.blocksPerPixel(), pixels);
             if (!loggedDrawn && loaded > 0) {
                 loggedDrawn = true;
-                log.info("minimap: drawn " + size + "x" + size + " around the player, " + loaded + " columns loaded, zoom "
-                        + zoom.label() + ", dimension " + w.dimension());
+                log.info("minimap: drawn " + mapSize + "x" + mapSize + " around the player, " + loaded + " columns loaded, zoom "
+                        + zoom.label() + ", dimension " + dimension);
             }
         }
         float yaw = Math.round(w.yaw() / 5f) * 5f;
@@ -158,35 +217,41 @@ public final class MinimapMod implements ArborMod {
             arrowYaw = yaw;
             arrow = ArrowSprite.render(yaw);
         }
-        int mapPx = size * PIXEL_SCALE;
+        int mapPx = mapSize * PIXEL_SCALE;
         int total = mapPx + 2 * LABEL;
         int left = hud.anchorX(corner, MARGIN, total);
-        int top = hud.anchorY(corner, MARGIN, total + 2 * hud.lineHeight() + 6);
+        int top = hud.anchorY(corner, MARGIN + Layout.reservedY(corner), total + Layout.footer(hud.lineHeight()) - LABEL);
         int mx = left + LABEL;
         int my = top + LABEL;
-        hud.image(SLOT_MAP, pixels, size, size, mx, my, PIXEL_SCALE);
+        hud.image(SLOT_MAP, pixels, mapSize, mapSize, mx, my, PIXEL_SCALE);
         hud.image(SLOT_ARROW, arrow, ArrowSprite.SIZE, ArrowSprite.SIZE, mx + mapPx / 2 - ArrowSprite.SIZE / 2,
                 my + mapPx / 2 - ArrowSprite.SIZE / 2, 1);
         if (loaded == 0) {
             String wait = "loading...";
-            hud.text(wait, mx + (mapPx - hud.textWidth(wait)) / 2, my + mapPx / 2 + ArrowSprite.SIZE / 2 + 2, 0xFFB8C4D0);
+            int ww = hud.textWidth(wait);
+            int wx = mx + (mapPx - ww) / 2;
+            int wy = my + mapPx / 2 + ArrowSprite.SIZE / 2 + 2;
+            hud.fill(wx - 2, wy - 1, ww + 4, hud.lineHeight() + 1, BACKING);
+            hud.text(wait, wx, wy, 0xFFE6EDF3);
         }
-        letter(hud, "N", mx + mapPx / 2, top + 1, 0xFFFF5555);
-        letter(hud, "S", mx + mapPx / 2, my + mapPx + 1, 0xFFB8C4D0);
-        letter(hud, "W", left + 2, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFB8C4D0);
-        letter(hud, "E", mx + mapPx + 3, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFB8C4D0);
+        letter(hud, "N", mx + mapPx / 2, top + 1, 0xFFFF7777);
+        letter(hud, "S", mx + mapPx / 2, my + mapPx + 1, 0xFFE6EDF3);
+        letter(hud, "W", left + 2, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFE6EDF3);
+        letter(hud, "E", mx + mapPx + 3, my + mapPx / 2 - hud.lineHeight() / 2 + 1, 0xFFE6EDF3);
         int ty = my + mapPx + LABEL + 2;
         String coords = Compass.coords(w.x(), w.y(), w.z());
         String facing = Compass.facing(w.yaw()) + "   zoom " + zoom.label();
         int pw = Math.max(hud.textWidth(coords), hud.textWidth(facing)) + 8;
         int panelX = left + (total - pw) / 2;
-        hud.fill(panelX, ty - 2, pw, 2 * hud.lineHeight() + 4, 0x90000000);
+        hud.fill(panelX, ty - 2, pw, 2 * hud.lineHeight() + 4, BACKING);
         hud.text(coords, panelX + (pw - hud.textWidth(coords)) / 2, ty, 0xFFFFFFFF);
         hud.text(facing, panelX + (pw - hud.textWidth(facing)) / 2, ty + hud.lineHeight() + 1, 0xFFA8D8FF);
     }
 
-    /** One compass letter centred on {@code cx} (the anchor of its x), with a shadow. */
+    /** One compass letter centred on {@code cx} (the anchor of its x), on a dark backing so it reads on any terrain. */
     private static void letter(HudCanvas hud, String s, int cx, int y, int color) {
-        hud.text(s, cx - hud.textWidth(s) / 2, y, color);
+        int w = hud.textWidth(s);
+        hud.fill(cx - w / 2 - 1, y - 1, w + 2, hud.lineHeight(), BACKING);
+        hud.text(s, cx - w / 2, y, color);
     }
 }

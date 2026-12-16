@@ -13,6 +13,10 @@ public final class MinimapTest {
         zoom();
         policy();
         compass();
+        policyGate();
+        redrawGate();
+        layout();
+        readability();
         System.out.println("MinimapTest: PASS (" + checks + " checks)");
     }
 
@@ -166,5 +170,81 @@ public final class MinimapTest {
         ok(Compass.facing(225).equals("NE") && Compass.facing(135).equals("NW") && Compass.facing(45).equals("SW") && Compass.facing(315).equals("SE"), "diagonals");
         ok(Compass.facing(200).equals("N") && Compass.facing(210).equals("NE"), "rounds to the nearest point");
         ok(Compass.coords(12.9, 64.0, -0.5).equals("X 12  Y 64  Z -1"), "coords floor");
+    }
+
+    private static void policyGate() {
+        PolicyGate g = new PolicyGate();
+        Optional<String> none = Optional.empty();
+        ok(g.decide(none, 100) == PolicyGate.State.WAITING, "no answer yet: held back at the join");
+        ok(g.decide(none, 100 + PolicyGate.GRACE_TICKS - 1) == PolicyGate.State.WAITING, "still held just before the grace ends");
+        ok(g.decide(none, 100 + PolicyGate.GRACE_TICKS) == PolicyGate.State.SHOWN, "a server that never answers: shown after the grace");
+        ok(g.decide(Optional.of("off"), 300) == PolicyGate.State.OFF, "a late off is obeyed at once");
+        ok(g.decide(none, 400) == PolicyGate.State.OFF, "the policy vanishing mid-session does not turn the map back on");
+        ok(g.decide(Optional.of("surface"), 401) == PolicyGate.State.SHOWN, "an explicit surface turns it on again");
+        g.reset();
+        ok(g.decide(Optional.of("off"), 1) == PolicyGate.State.OFF, "off is obeyed on the very first frame");
+        g.reset();
+        ok(g.decide(none, 1) == PolicyGate.State.WAITING, "a reset (server switch) holds the map back again");
+        ok(g.decide(Optional.of("nonsense"), 2) == PolicyGate.State.OFF, "an unknown level is off");
+        g.reset();
+        g.decide(none, 5000);
+        ok(g.decide(none, 10) == PolicyGate.State.WAITING, "a restarted tick counter restarts the grace");
+    }
+
+    private static void redrawGate() {
+        RedrawGate r = new RedrawGate();
+        ok(r.shouldRedraw(0, 0, 0, 1, 80, "o"), "first call draws");
+        ok(!r.shouldRedraw(10, 0, 0, 1, 80, "o"), "standing still shortly after: no redraw");
+        ok(!r.shouldRedraw(50, 1, 0, 1, 80, "o"), "moving within the move interval: no redraw");
+        ok(r.shouldRedraw(100, 1, 0, 1, 80, "o"), "moving after the interval: redraw");
+        ok(!r.shouldRedraw(500, 1, 0, 1, 80, "o"), "standing still: no redraw");
+        ok(r.shouldRedraw(100 + RedrawGate.IDLE_INTERVAL_MS, 1, 0, 1, 80, "o"), "idle refresh once a second");
+        long t = 5000;
+        r.shouldRedraw(t + 1, 1, 0, 1, 80, "o");
+        ok(r.shouldRedraw(t + 2, 1, 0, 2, 80, "o"), "zoom change redraws at once");
+        ok(r.shouldRedraw(t + 3, 1, 0, 2, 64, "o"), "size change redraws at once");
+        ok(r.shouldRedraw(t + 4, 1, 0, 2, 64, "minecraft:the_end"), "dimension change redraws at once");
+        r.invalidate();
+        ok(r.shouldRedraw(t + 5, 1, 0, 2, 64, "minecraft:the_end"), "invalidate redraws");
+        ok(r.shouldRedraw(t - 1000, 1, 0, 2, 64, "minecraft:the_end"), "a backwards clock redraws");
+        // a walk of 10 seconds at 60 fps, a block per frame, costs at most 100 redraws, not 600
+        RedrawGate w = new RedrawGate();
+        int n = 0;
+        for (int f = 0; f < 600; f++) {
+            n += w.shouldRedraw(f * 1000L / 60, f, 0, 1, 80, "o") ? 1 : 0;
+        }
+        ok(n <= 101, "travelling redraws about ten times a second, not every frame: " + n);
+    }
+
+    private static void layout() {
+        var tl = dev.danielstephenson.arbor.api.HudCanvas.Anchor.TOP_LEFT;
+        var bl = dev.danielstephenson.arbor.api.HudCanvas.Anchor.BOTTOM_LEFT;
+        var br = dev.danielstephenson.arbor.api.HudCanvas.Anchor.BOTTOM_RIGHT;
+        var tr = dev.danielstephenson.arbor.api.HudCanvas.Anchor.TOP_RIGHT;
+        ok(Layout.fit(tl, 640, 360, 128, 6, 9) == 128, "a roomy screen keeps the wanted size");
+        ok(Layout.fit(tl, 480, 120, 128, 6, 9) < 128 && Layout.fit(tl, 480, 120, 128, 6, 9) >= Layout.MIN_SIZE, "a short screen shrinks the map");
+        int s = Layout.fit(tl, 480, 150, 128, 6, 9);
+        ok(s + Layout.LABEL + Layout.footer(9) + 12 <= 150 || s == Layout.MIN_SIZE, "the whole map block fits the screen height");
+        ok(Layout.fit(tl, 100, 100, 128, 6, 9) == Layout.MIN_SIZE, "a tiny screen still gets the smallest map, not none");
+        ok(Layout.fit(br, 420, 300, 128, 6, 9) < 128, "bottom corners keep clear of the hotbar on a narrow screen");
+        ok(Layout.fit(tl, 640, 360, 127, 6, 9) % 2 == 0, "sizes are even");
+        ok(Layout.reservedY(bl) > 0 && Layout.reservedY(tr) > 0 && Layout.reservedY(tl) == 0 && Layout.reservedY(br) == 0,
+                "chat and effect icons reserve room, free corners do not");
+        ok(Layout.fit(bl, 640, 270, 128, 6, 9) < 128, "bottom-left leaves room for the chat");
+        ok(!Dimensions.hasSurface("minecraft:the_nether") && Dimensions.hasSurface("minecraft:overworld")
+                && Dimensions.hasSurface("minecraft:the_end") && Dimensions.hasSurface("pack:custom"), "only the nether has no surface");
+    }
+
+    private static void readability() {
+        int backing = MinimapMod.BACKING;
+        for (int terrain : new int[] {0xFFFFFFFF, 0xFFF7F7F7 & 0xFFFFFF, 0x7FB238, 0x000000}) {
+            int bg = Palette.over(backing, terrain);
+            for (int text : new int[] {0xE6EDF3, 0xFF7777, 0xFFFFFF, 0xA8D8FF}) {
+                ok(Palette.contrast(text, bg) >= 4.5, "text " + Integer.toHexString(text) + " on backing over " + Integer.toHexString(terrain)
+                        + " is " + Palette.contrast(text, bg));
+            }
+        }
+        ok(Palette.contrast(0xFFFFFF, 0x000000) > 20.9 && Palette.contrast(0x777777, 0x777777) == 1.0, "contrast ratio ends");
+        ok(Palette.contrast(0xB8C4D0, Palette.over(0x90000000, 0xFFFFFF)) < 4.5, "the old 56% backing was too faint on white terrain");
     }
 }
