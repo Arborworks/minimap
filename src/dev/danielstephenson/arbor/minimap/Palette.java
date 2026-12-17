@@ -47,4 +47,27 @@ public final class Palette {
     public static int clamp(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v));
     }
+
+    /** WCAG relative luminance of an {@code 0xRRGGBB} colour (alpha ignored). */
+    public static double luminance(int rgb) {
+        double l = 0;
+        double[] w = {0.2126, 0.7152, 0.0722};
+        for (int i = 0; i < 3; i++) {
+            double c = ((rgb >> (16 - 8 * i)) & 0xFF) / 255.0;
+            l += w[i] * (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+        }
+        return l;
+    }
+
+    /** WCAG contrast ratio (1 to 21) between two opaque colours. */
+    public static double contrast(int a, int b) {
+        double la = luminance(a);
+        double lb = luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    }
+
+    /** {@code fg} (with its alpha) laid over the opaque {@code bg}; the result is opaque. */
+    public static int over(int fg, int bg) {
+        return 0xFF000000 | (lerp(0xFF000000 | bg, 0xFF000000 | fg, (fg >>> 24) / 255.0) & 0xFFFFFF);
+    }
 }
